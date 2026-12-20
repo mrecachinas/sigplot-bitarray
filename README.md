@@ -1,21 +1,38 @@
 # `sigplot-bitarray`
 
-**A Rust implementation of SigPlot's bluefile.js BitArray in Rust and cross-compiled to wasm using [wasm-pack](https://github.com/rustwasm/wasm-pack).**
+SigPlot's `bluefile.js` BitArray implemented in Rust and compiled to WebAssembly with [wasm-pack](https://github.com/rustwasm/wasm-pack).
 
 ![Rust](https://github.com/mrecachinas/sigplot-bitarray/workflows/Rust/badge.svg)
 
-## About
+## JavaScript API
 
-[**📚 Read this template tutorial! 📚**][template-docs]
+```js
+import { BitArray } from "sigplot-bitarray";
 
-This template is designed for compiling Rust libraries into WebAssembly and
-publishing the resulting package to NPM.
+const source = Uint8Array.of(0xff, 0x81);
+const bits = BitArray.new_with_offset_and_length(source.buffer, 1, 8);
+bits.get_bit(0);       // 1 (most significant bit)
+bits.set_bit(1, 1);
+bits.subarray(0, 3);   // Uint8Array [1, 1, 0]
+bits.set(Uint8Array.of(0, 1));
+bits.get_bit(7);       // 1 (the rest of the byte is unchanged)
+bits.free();
+```
 
-Be sure to check out [other `wasm-pack` tutorials online][tutorials] for other
-templates and usages of `wasm-pack`.
+Lengths are in **bits** and offsets are in **bytes**. The original constructors keep only whole bytes for compatibility. Use the exact-length variants to keep a partial final byte.
 
-[tutorials]: https://rustwasm.github.io/docs/wasm-pack/tutorials/index.html
-[template-docs]: https://rustwasm.github.io/docs/wasm-pack/tutorials/npm-browser-packages/index.html
+| Starting data | Whole bytes (15 bits becomes 8) | Exact length (15 bits stays 15) |
+| --- | --- | --- |
+| Zeroes | `new_with_length(length)` | `new_with_exact_length(length)` |
+| Copy of an `ArrayBuffer` | `new_with_offset_and_length(buffer, offset, length)` | `new_with_offset_and_exact_length(buffer, offset, length)` |
+
+Copies stop at the end of the source. An offset at or past the end gives an empty array. Within each byte, the most significant bit comes first.
+
+- `get_bit` returns zero outside the array. `set_bit` ignores out-of-range writes.
+- `set` writes one bit per `Uint8Array` element starting at bit zero. Zero clears a bit; any nonzero byte sets it. Short writes preserve the remaining bits and excess input is ignored.
+- `subarray(start, stop)` returns one byte per bit, excluding `stop` and clamping it to the array length. Empty or reversed ranges return an empty `Uint8Array`.
+
+Treat `length` (bits) and `byte_length` (storage bytes) as read-only. They remain writable for compatibility, but assignments cannot resize the array or expose padding. Lowering `length` limits `subarray` until `set` restores both fields.
 
 ## 🚴 Usage
 
@@ -34,8 +51,12 @@ wasm-pack build
 
 ### 🔬 Test in Headless Browsers with `wasm-pack test`
 
-```
-wasm-pack test --headless [--firefox|--chrome]
+Run with an installed browser. Native `cargo test` skips the WebAssembly suite.
+
+```sh
+wasm-pack test --headless --chrome
+# or
+wasm-pack test --headless --firefox
 ```
 
 ### 🎁 Publish to NPM with `wasm-pack publish`

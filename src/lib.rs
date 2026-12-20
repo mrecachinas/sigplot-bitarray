@@ -1,131 +1,121 @@
-mod utils;
-
-extern crate js_sys;
-extern crate web_sys;
-
-use std::cmp::{min};
 use js_sys::{ArrayBuffer, Uint8Array};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
 pub struct BitArray {
-    buffer: ArrayBuffer,
-    u8_: Uint8Array,
+    bytes: Vec<u8>,
+    // The public length fields remain writable for compatibility.
+    bit_len: usize,
     pub length: usize,
     pub byte_length: usize,
 }
 
+impl BitArray {
+    fn from_bytes(bytes: Vec<u8>, requested_bits: usize) -> Self {
+        #[cfg(all(target_arch = "wasm32", feature = "console_error_panic_hook"))]
+        console_error_panic_hook::set_once();
+
+        let byte_length = bytes.len();
+        let bit_len = requested_bits.min(byte_length.saturating_mul(8));
+        Self {
+            bytes,
+            bit_len,
+            length: bit_len,
+            byte_length,
+        }
+    }
+}
+
 #[wasm_bindgen]
 impl BitArray {
-
-    /// Returns a new BitArray from an ArrayBuffer (with offset and length)
+    /// Copies whole bytes from an `ArrayBuffer`, starting at a byte offset.
     ///
-    /// # Arguments
-    ///
-    /// * `buf` - ArrayBuffer that will be copied into BitArray
-    /// * `offset` - Offset (starting point) into `buf`
-    /// * `length` - How much of `buf` to be copied into BitArray
-    ///
-    /// # Returns
-    ///
-    /// Returns BitArray based on an offset into an ArrayBuffer
-    /// and a length
+    /// `length` is in bits, rounded down to a multiple of eight. The copy
+    /// stops at the end of `buf`. Bit zero is the first byte's high bit.
     pub fn new_with_offset_and_length(buf: ArrayBuffer, offset: usize, length: usize) -> BitArray {
-        let end = (offset + (length >> 3)) as u32;
-        let buffer = buf.slice_with_end(offset as u32, end);
-        let u8_ = Uint8Array::new(&buffer);
-        let len = (u8_.byte_length() << 3) as usize;
-        let byte_len = u8_.byte_length() as usize;
-        BitArray{
-            buffer: buffer,
-            u8_: u8_,
-            length: len,
-            byte_length: byte_len,
-        }
+        Self::new_with_offset_and_exact_length(buf, offset, length / 8 * 8)
     }
 
-    /// Builds a BitArray with `length` bits
-    ///
-    /// # Arguments
-    ///
-    /// * `length` - The number of bits in BitArray
-    ///
-    /// # Returns
-    ///
-    /// Returns an empty BitArray with length `length`
+    /// Copies up to `length` bits from byte `offset`, including any partial
+    /// final byte. Bits past the end of `buf` are not included.
+    pub fn new_with_offset_and_exact_length(
+        buf: ArrayBuffer,
+        offset: usize,
+        length: usize,
+    ) -> BitArray {
+        let end = offset.saturating_add(length.div_ceil(8));
+        let bytes = Uint8Array::new(&buf)
+            .subarray(offset as u32, end as u32)
+            .to_vec();
+        Self::from_bytes(bytes, length)
+    }
+
+    /// Creates a zero-filled BitArray with `length` bits, rounded down
+    /// to a multiple of eight.
     pub fn new_with_length(length: usize) -> BitArray {
-        let buffer = ArrayBuffer::new((length >> 3) as u32);
-        let u8_ = Uint8Array::new(&buffer);
-        let len = (u8_.byte_length() << 3) as usize;
-        let byte_len = u8_.byte_length() as usize;
-        BitArray{
-            buffer: buffer,
-            u8_: u8_,
-            length: len,
-            byte_length: byte_len,
-        }
+        Self::new_with_exact_length(length / 8 * 8)
     }
 
-    /// Get whether the bit at `idx` is set
-    ///
-    /// # Arguments
-    ///
-    /// * `idx` - Index in the BitArray
-    ///
-    /// # Returns
-    ///
-    /// Returns the bit at index `idx`
+    /// Creates a zero-filled BitArray with exactly `length` bits.
+    pub fn new_with_exact_length(length: usize) -> BitArray {
+        Self::from_bytes(vec![0; length.div_ceil(8)], length)
+    }
+
+    /// Returns the bit at `idx`, or zero outside the array.
     pub fn get_bit(&self, idx: usize) -> u8 {
-        let new_idx = (idx >> 3) as u32;
-        (self.u8_.get_index(new_idx) >> (7 - (idx & 0x7))) & 1
-    }
-
-    /// Set specific bit in the BitArray
-    ///
-    /// # Arguments
-    ///
-    /// * `idx` - Index of which bit will be set
-    ///
-    /// * `val` - The value of the bit that will be set (i.e., 0 or 1)
-    pub fn set_bit(&mut self, idx: usize, val: u8) {
-        let new_index = (idx >> 3) as u32;
-        let shifted = 0x80 >> (idx & 0x7);
-        let old_value = self.u8_.get_index(new_index);
-        let new_value = if val != 0 {
-            old_value | shifted
-        } else {
-            old_value & !shifted
-        };
-        self.u8_.set_index(new_index, new_value);
-    }
-
-    /// Sets the entire buffer to the array provided
-    ///
-    /// # Arguments
-    ///
-    /// * `array` - Array to which the BitArray will be set
-    pub fn set(&mut self, array: &mut [u8]) {
-        for i in 0..array.len() {
-            self.set_bit(i, array[i]);
+        if idx >= self.bit_len {
+            return 0;
         }
-        self.length = (self.u8_.byte_length() << 3) as usize;
+        (self.bytes[idx / 8] >> (7 - idx % 8)) & 1
     }
 
-    /// Return a slice from `start` to `stop`
-    ///
-    /// # Arguments
-    ///
-    /// * `start` - The (inclusive) start index into the BitArray
-    /// * `stop` - The (inclusive) end index into the BitArray
-    ///
-    /// # Returns
-    ///
-    /// Vector of 8 bit (1 byte) unsigned integers
-    pub fn subarray(&self, start: usize, stop: usize) -> Vec<u8> {
-        // Make sure we're within bounds
-        let stop = min(self.length, stop);
+    /// Clears bit `idx` for zero and sets it for any nonzero `val`.
+    /// Writes outside the array have no effect.
+    pub fn set_bit(&mut self, idx: usize, val: u8) {
+        if idx >= self.bit_len {
+            return;
+        }
+        let byte = &mut self.bytes[idx / 8];
+        let mask = 0x80 >> (idx % 8);
+        if val != 0 {
+            *byte |= mask;
+        } else {
+            *byte &= !mask;
+        }
+    }
 
-        // Get each bit and return the vector of bytes
-        (start..stop).map(|i| self.get_bit(i)).collect()
+    /// Writes one bit per input byte starting at bit zero, leaving the
+    /// remaining bits unchanged. Excess input is ignored.
+    pub fn set(&mut self, array: &mut [u8]) {
+        let input = &array[..array.len().min(self.bit_len)];
+        for (byte, bits) in self.bytes.iter_mut().zip(input.chunks(8)) {
+            let packed = bits
+                .iter()
+                .fold(0u8, |value, &bit| (value << 1) | u8::from(bit != 0));
+            // A partial write replaces only the high bits of the last byte.
+            let keep = 8 - bits.len();
+            *byte = (packed << keep) | (*byte & ((1 << keep) - 1));
+        }
+        self.length = self.bit_len;
+        self.byte_length = self.bytes.len();
+    }
+
+    /// Copies bits from `start` (inclusive) to `stop` (exclusive), one
+    /// byte per bit. `stop` is capped at `length`; empty or reversed
+    /// ranges return an empty array.
+    pub fn subarray(&self, start: usize, stop: usize) -> Vec<u8> {
+        let stop = stop.min(self.length).min(self.bit_len);
+        if start >= stop {
+            return Vec::new();
+        }
+        let mut bits = Vec::with_capacity(stop - start);
+        let bytes = &self.bytes[..stop.div_ceil(8)];
+        for (index, &byte) in bytes.iter().enumerate().skip(start / 8) {
+            let base = index * 8;
+            let first = start.saturating_sub(base);
+            let end = (stop - base).min(8);
+            bits.extend((first..end).map(|bit| (byte >> (7 - bit)) & 1));
+        }
+        bits
     }
 }

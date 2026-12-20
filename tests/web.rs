@@ -2,10 +2,9 @@
 
 #![cfg(target_arch = "wasm32")]
 
-extern crate sigplot_bitarray;
-extern crate wasm_bindgen_test;
-
-use sigplot_bitarray::{BitArray};
+use js_sys::Uint8Array;
+use sigplot_bitarray::BitArray;
+use wasm_bindgen::prelude::*;
 use wasm_bindgen_test::*;
 
 wasm_bindgen_test_configure!(run_in_browser);
@@ -15,6 +14,98 @@ fn test_new_with_length() {
     let arr = BitArray::new_with_length(256);
     assert_eq!(arr.length, 256);
     assert_eq!(arr.byte_length, 32);
+}
+
+#[wasm_bindgen_test]
+fn constructors_keep_only_complete_bytes() {
+    let source = Uint8Array::new_with_length(2);
+    for (requested, expected) in [(0, 0), (7, 0), (9, 8), (15, 8), (16, 16)] {
+        for arr in [
+            BitArray::new_with_length(requested),
+            BitArray::new_with_offset_and_length(source.buffer(), 0, requested),
+        ] {
+            assert_eq!(arr.length, expected, "requested {} bits", requested);
+            assert_eq!(arr.byte_length, expected / 8);
+            assert_eq!(arr.subarray(0, requested), vec![0; expected]);
+        }
+    }
+}
+
+#[wasm_bindgen_test]
+fn exact_lengths_keep_the_last_bit_but_hide_padding() {
+    for (length, bytes) in [(0, 0), (1, 1), (7, 1), (8, 1), (9, 2), (17, 3)] {
+        let mut arr = BitArray::new_with_exact_length(length);
+        assert_eq!((arr.length, arr.byte_length), (length, bytes));
+        assert_eq!(arr.subarray(0, usize::MAX), vec![0; length]);
+        if length > 0 {
+            arr.set_bit(length - 1, 1);
+            assert_eq!(arr.get_bit(length - 1), 1);
+        }
+        arr.set_bit(length, 1);
+        assert_eq!(arr.get_bit(length), 0);
+        arr.set(&mut [1; 20]);
+        assert_eq!(arr.subarray(0, usize::MAX), vec![1; length]);
+        assert_eq!((arr.length, arr.byte_length), (length, bytes));
+    }
+}
+
+#[wasm_bindgen_test]
+fn exact_offset_copy_hides_trailing_bits_and_clamps_to_source() {
+    let source = Uint8Array::from(&[0, 0x01, 0xff][..]);
+    let arr = BitArray::new_with_offset_and_exact_length(source.buffer(), 1, 9);
+    assert_eq!((arr.length, arr.byte_length), (9, 2));
+    assert_eq!(arr.subarray(6, 16), [0, 1, 1]);
+    assert_eq!(arr.get_bit(9), 0);
+
+    let tail = BitArray::new_with_offset_and_exact_length(source.buffer(), 2, usize::MAX);
+    assert_eq!((tail.length, tail.byte_length), (8, 1));
+    assert_eq!(tail.subarray(0, 9), [1; 8]);
+}
+
+#[wasm_bindgen_test]
+fn offset_is_in_bytes_and_bits_are_most_significant_first() {
+    let source = Uint8Array::from(&[0xff, 0x96, 0x41, 0xff][..]);
+    let arr = BitArray::new_with_offset_and_length(source.buffer(), 1, 16);
+    assert_eq!((arr.length, arr.byte_length), (16, 2));
+    assert_eq!(
+        arr.subarray(0, 16),
+        [1, 0, 0, 1, 0, 1, 1, 0, 0, 1, 0, 0, 0, 0, 0, 1]
+    );
+}
+
+#[wasm_bindgen_test]
+fn offset_constructor_copies_instead_of_sharing_storage() {
+    let source = Uint8Array::from(&[0, 0x80][..]);
+    let mut arr = BitArray::new_with_offset_and_length(source.buffer(), 1, 8);
+    source.set_index(1, 0);
+    assert_eq!(arr.get_bit(0), 1);
+    arr.set_bit(7, 1);
+    assert_eq!(source.get_index(1), 0);
+}
+
+#[wasm_bindgen_test]
+fn offset_constructor_clamps_to_available_bytes() {
+    let source = Uint8Array::from(&[0, 0xff][..]);
+    let tail = BitArray::new_with_offset_and_length(source.buffer(), 1, 24);
+    assert_eq!((tail.length, tail.byte_length), (8, 1));
+    assert_eq!(tail.subarray(0, 24), [1; 8]);
+
+    for offset in [2, 3, usize::MAX] {
+        let past_end = BitArray::new_with_offset_and_length(source.buffer(), offset, 8);
+        assert_eq!((past_end.length, past_end.byte_length), (0, 0));
+        assert!(past_end.subarray(0, 8).is_empty());
+    }
+}
+
+#[wasm_bindgen_test]
+fn out_of_bounds_reads_are_zero_and_writes_are_ignored() {
+    let mut arr = BitArray::new_with_length(8);
+    arr.set(&mut [1, 0, 0, 0, 0, 0, 0, 1, 1]);
+    for index in [8, 9, usize::MAX] {
+        arr.set_bit(index, 1);
+        assert_eq!(arr.get_bit(index), 0);
+    }
+    assert_eq!(arr.subarray(0, usize::MAX), [1, 0, 0, 0, 0, 0, 0, 1]);
 }
 
 #[wasm_bindgen_test]
@@ -37,6 +128,17 @@ fn test_set_bit_get_bit() {
 }
 
 #[wasm_bindgen_test]
+fn writes_across_byte_boundary_preserve_neighboring_bits() {
+    let source = Uint8Array::from(&[0xff, 0x40][..]);
+    let mut arr = BitArray::new_with_offset_and_length(source.buffer(), 0, 16);
+    arr.set_bit(7, 0);
+    arr.set_bit(8, 1);
+    arr.set_bit(15, 255);
+    assert_eq!(arr.subarray(0, 8), [1, 1, 1, 1, 1, 1, 1, 0]);
+    assert_eq!(arr.subarray(8, 16), [1, 1, 0, 0, 0, 0, 0, 1]);
+}
+
+#[wasm_bindgen_test]
 fn test_set() {
     let mut arr = BitArray::new_with_length(32);
     arr.set(&mut [1, 0, 1, 1]);
@@ -47,9 +149,88 @@ fn test_set() {
 }
 
 #[wasm_bindgen_test]
+fn set_overwrites_only_the_supplied_prefix() {
+    let mut arr = BitArray::new_with_length(16);
+    arr.set(&mut [1; 16]);
+    arr.set(&mut [0, 2, 0, 1, 0, 0, 0, 1, 0]);
+    arr.set(&mut []);
+    assert_eq!(arr.subarray(0, 8), [0, 1, 0, 1, 0, 0, 0, 1]);
+    assert_eq!(arr.subarray(8, 16), [0, 1, 1, 1, 1, 1, 1, 1]);
+    assert_eq!((arr.length, arr.byte_length), (16, 2));
+}
+
+#[wasm_bindgen_test]
+fn bulk_operations_match_individual_bits_for_unaligned_ranges() {
+    let mut input = [1, 0, 2, 0, 0, 1, 1, 0, 1, 0, 255, 1, 0, 0, 0, 1, 0, 1, 0];
+    let expected = input.map(|value| u8::from(value != 0));
+    let mut arr = BitArray::new_with_exact_length(input.len());
+    for count in 0..=input.len() {
+        arr.set(&mut [1; 19]);
+        arr.set(&mut input[..count]);
+        for (i, &bit) in expected.iter().enumerate() {
+            assert_eq!(arr.get_bit(i), if i < count { bit } else { 1 });
+        }
+    }
+    for start in 0..=input.len() {
+        for stop in start..=input.len() {
+            assert_eq!(arr.subarray(start, stop), expected[start..stop]);
+        }
+    }
+}
+
+#[wasm_bindgen_test]
 fn test_subarray() {
     let mut arr = BitArray::new_with_length(32);
     arr.set(&mut [1, 0, 1, 1]);
     let result = arr.subarray(0, 2);
     assert_eq!(result, vec![1, 0]);
+}
+
+#[wasm_bindgen_test]
+fn subarray_is_half_open_and_clamps_stop() {
+    let source = Uint8Array::from(&[0x01, 0x81][..]);
+    let arr = BitArray::new_with_offset_and_length(source.buffer(), 0, 16);
+    assert_eq!(arr.subarray(6, 10), [0, 1, 1, 0]);
+    assert_eq!(arr.subarray(14, 20), [0, 1]);
+    assert!(arr.subarray(7, 7).is_empty());
+    assert!(arr.subarray(9, 5).is_empty());
+    assert!(arr.subarray(17, 20).is_empty());
+}
+
+#[wasm_bindgen(inline_js = r#"
+    export function checkExports(bits) {
+        const BitArray = bits.constructor;
+        const copy = BitArray.new_with_offset_and_length(Uint8Array.of(0x80).buffer, 0, 8);
+        const dest = BitArray.new_with_length(copy.length);
+        dest.set(copy.subarray(0, 8));
+        dest.set_bit(7, 1);
+        const result = dest.subarray(0, dest.length);
+        if (!(result instanceof Uint8Array) || dest.byte_length !== 1 ||
+            dest.get_bit(0) !== 1 || result[7] !== 1) {
+            throw new Error("Unexpected BitArray JavaScript API result");
+        }
+        const exact = BitArray.new_with_offset_and_exact_length(Uint8Array.of(0xff).buffer, 0, 3);
+        exact.length = 100;
+        exact.byte_length = 100;
+        if (exact.subarray(0, 100).length !== 3 || exact.get_bit(3) !== 0) {
+            throw new Error("Changing metadata exposed padding");
+        }
+        exact.set(Uint8Array.of(0, 1, 0, 1));
+        if (exact.length !== 3 || exact.byte_length !== 1 || exact.get_bit(3) !== 0) {
+            throw new Error("Bulk write did not respect the original capacity");
+        }
+        exact.free();
+        copy.free();
+        dest.free();
+        bits.free();
+    }
+"#)]
+extern "C" {
+    #[wasm_bindgen(catch, js_name = checkExports)]
+    fn check_exports(bits: BitArray) -> Result<(), JsValue>;
+}
+
+#[wasm_bindgen_test]
+fn javascript_can_use_the_exported_api() -> Result<(), JsValue> {
+    check_exports(BitArray::new_with_length(0))
 }
