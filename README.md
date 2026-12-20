@@ -26,7 +26,7 @@ Lengths are in **bits** and offsets are in **bytes**. The original constructors 
 | Zeroes | `new_with_length(length)` | `new_with_exact_length(length)` |
 | Copy of an `ArrayBuffer` | `new_with_offset_and_length(buffer, offset, length)` | `new_with_offset_and_exact_length(buffer, offset, length)` |
 
-All four JavaScript constructors require integer bit lengths and byte offsets from **0 through 4,294,967,295** (the wasm32 limit). Invalid values throw `RangeError` before rounding or copying. For example, a 1 GiB packed buffer contains 8,589,934,592 bits, so process it in smaller ranges rather than requesting all its bits at once.
+All four `BitArray` JavaScript constructors require integer bit lengths and byte offsets from **0 through 4,294,967,295** (the wasm32 limit). Invalid values throw `RangeError` before rounding or copying. For larger datasets, use `BitArrayView` below.
 
 Copies stop at the end of the source. An offset within the supported range but at or past the end gives an empty array. Within each byte, the most significant bit comes first.
 
@@ -39,6 +39,27 @@ Treat `length` (bits) and `byte_length` (storage bytes) as read-only. They remai
 ### Memory use
 
 Each `BitArray` owns a packed copy in WebAssembly memory. Call `bits.free()` when finished. The allocator can reuse that space, but the WebAssembly instance's linear memory does not shrink, so its size can stay at the high-water mark. Large requests still depend on available memory, especially `subarray`, which returns one byte per bit.
+
+### Plotting large buffers with `BitArrayView`
+
+`new BitArrayView(buffer)` reads directly from your packed `ArrayBuffer`. Unlike `BitArray`, the view is read-only and **shares the source**: edits through another typed array appear on the next read. Each returned `Uint8Array` is an independent snapshot, one byte per bit, most significant bit first.
+
+```js
+import { BitArrayView } from "sigplot-bitarray";
+
+// buffer is an existing 1 GiB ArrayBuffer (8,589,934,592 bits).
+const view = new BitArrayView(buffer);
+const start = 2 ** 32 - 1024;
+const samples = view.subarray(start, start + 2048); // crosses the 32-bit boundary
+const last = view.get_bit(view.length - 1);
+view.free(); // releases the view, not the caller's buffer or samples
+```
+
+- Use a fixed-length `ArrayBuffer` of at most **4,294,967,295 bytes**, subject to runtime limits. Do not transfer or detach it while in use. Typed arrays, resizable buffers and detached inputs throw `TypeError`.
+- `length` (bits) and `byte_length` (bytes) are read-only. Use JavaScript `number` indices, not `BigInt` or 32-bit bitwise arithmetic. `get_bit(i)` requires `0 <= i < length`; `subarray(start, stop)` requires `0 <= start <= stop <= length` and excludes `stop`.
+- Read at most **1,048,576 bits per window**. Non-integer indices, invalid ranges, oversized buffers and oversized windows throw `RangeError` rather than wrapping or clamping.
+
+Only the packed bytes covering the window enter WebAssembly (at most 128 KiB plus one byte), and the unpacked output is at most 1 MiB. For wider ranges, process successive windows and discard each result instead of collecting them all.
 
 ## 🚴 Usage
 
@@ -63,6 +84,13 @@ Run with an installed browser. Native `cargo test` skips the WebAssembly suite.
 wasm-pack test --headless --chrome
 # or
 wasm-pack test --headless --firefox
+```
+
+To check large indices and WebAssembly memory growth locally, run the optional Node test. It allocates a 1 GiB `ArrayBuffer` but writes only three bytes. It is not part of the browser suite.
+
+```sh
+wasm-pack build --target web --out-dir pkg/web
+node tests/large-view.mjs
 ```
 
 ### 🎁 Publish to NPM with `wasm-pack publish`

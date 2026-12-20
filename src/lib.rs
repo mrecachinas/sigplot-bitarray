@@ -1,4 +1,4 @@
-use js_sys::{ArrayBuffer, RangeError, Uint8Array};
+use js_sys::{ArrayBuffer, Number, RangeError, Reflect, TypeError, Uint8Array};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -161,14 +161,112 @@ impl BitArray {
         if start >= stop {
             return Vec::new();
         }
-        let mut bits = Vec::with_capacity(stop - start);
-        let bytes = &self.bytes[..stop.div_ceil(8)];
-        for (index, &byte) in bytes.iter().enumerate().skip(start / 8) {
-            let base = index * 8;
-            let first = start.saturating_sub(base);
-            let end = (stop - base).min(8);
-            bits.extend((first..end).map(|bit| (byte >> (7 - bit)) & 1));
+        unpack(&self.bytes, start, stop)
+    }
+}
+
+fn unpack(bytes: &[u8], start: usize, stop: usize) -> Vec<u8> {
+    let mut bits = Vec::with_capacity(stop - start);
+    for (index, &byte) in bytes[..stop.div_ceil(8)].iter().enumerate().skip(start / 8) {
+        let base = index * 8;
+        let first = start.saturating_sub(base);
+        let end = (stop - base).min(8);
+        bits.extend((first..end).map(|bit| (byte >> (7 - bit)) & 1));
+    }
+    bits
+}
+
+const MAX_WINDOW_BITS: u64 = 1 << 20;
+
+/// A read-only, MSB-first view of packed bits in a JavaScript ArrayBuffer.
+#[wasm_bindgen]
+pub struct BitArrayView {
+    bytes: Uint8Array,
+    bit_len: u64,
+}
+
+impl BitArrayView {
+    fn checked_index(&self, value: Number, name: &str) -> Result<u64, RangeError> {
+        // Even the largest supported buffer has fewer than 2^35 bits, so
+        // every integer in this range is exactly representable in JS.
+        match value.as_f64() {
+            Some(n) if (0.0..=self.length()).contains(&n) && n.trunc() == n => Ok(n as u64),
+            _ => Err(RangeError::new(&format!(
+                "{name} must be an integer between 0 and {}",
+                self.bit_len
+            ))),
         }
-        bits
+    }
+
+    fn check_buffer(&self) -> Result<(), RangeError> {
+        if self.bytes.length() != self.byte_length() {
+            return Err(RangeError::new("ArrayBuffer was detached"));
+        }
+        Ok(())
+    }
+}
+
+#[wasm_bindgen]
+impl BitArrayView {
+    /// Retains a fixed-length ArrayBuffer without copying its contents into WASM.
+    #[wasm_bindgen(constructor)]
+    pub fn new(buffer: ArrayBuffer) -> Result<BitArrayView, JsValue> {
+        if !buffer.is_instance_of::<ArrayBuffer>() || buffer.detached() || buffer.resizable() {
+            return Err(TypeError::new("Expected an attached, fixed-length ArrayBuffer").into());
+        }
+        let bytes = Uint8Array::new(&buffer);
+        // Uint8Array::length() would narrow to u32 before the range check.
+        let length = Reflect::get(&bytes, &"length".into())?
+            .as_f64()
+            .ok_or_else(|| TypeError::new("Expected a numeric buffer length"))?;
+        let byte_length = checked_size(length, "buffer byte length")?;
+        Ok(Self {
+            bytes,
+            bit_len: byte_length as u64 * 8,
+        })
+    }
+
+    /// Number of bits, including indices beyond the wasm32 range.
+    #[wasm_bindgen(getter)]
+    pub fn length(&self) -> f64 {
+        self.bit_len as f64
+    }
+
+    #[wasm_bindgen(getter)]
+    pub fn byte_length(&self) -> u32 {
+        (self.bit_len / 8) as u32
+    }
+
+    /// Reads one bit, throwing RangeError for an invalid index.
+    pub fn get_bit(&self, idx: Number) -> Result<u8, RangeError> {
+        let idx = self.checked_index(idx, "idx")?;
+        if idx == self.bit_len {
+            return Err(RangeError::new("idx must be less than length"));
+        }
+        self.check_buffer()?;
+        Ok((self.bytes.get_index((idx / 8) as u32) >> (7 - idx % 8)) & 1)
+    }
+
+    /// Copies [start, stop) into a Uint8Array, at most 1,048,576 bits per call.
+    pub fn subarray(&self, start: Number, stop: Number) -> Result<Vec<u8>, RangeError> {
+        let start = self.checked_index(start, "start")?;
+        let stop = self.checked_index(stop, "stop")?;
+        if start > stop {
+            return Err(RangeError::new("start must not exceed stop"));
+        }
+        if stop - start > MAX_WINDOW_BITS {
+            return Err(RangeError::new("Window exceeds 1048576 bits"));
+        }
+        self.check_buffer()?;
+        if start == stop {
+            return Ok(Vec::new());
+        }
+        // Only byte offsets and window-relative bit indices fit in wasm32.
+        let bytes = self
+            .bytes
+            .subarray((start / 8) as u32, stop.div_ceil(8) as u32)
+            .to_vec();
+        let first = (start % 8) as usize;
+        Ok(unpack(&bytes, first, first + (stop - start) as usize))
     }
 }

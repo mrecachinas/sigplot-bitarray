@@ -2,8 +2,8 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use js_sys::Uint8Array;
-use sigplot_bitarray::BitArray;
+use js_sys::{ArrayBuffer, Uint8Array};
+use sigplot_bitarray::{BitArray, BitArrayView};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_test::*;
 
@@ -267,6 +267,83 @@ fn subarray_is_half_open_and_clamps_stop() {
         whole.free();
         exact.free();
     }
+
+    export function checkView(empty) {
+        const BitArrayView = empty.constructor;
+        if (empty.length !== 0 || empty.subarray(0, 0).length !== 0) {
+            throw new Error("Expected an empty view");
+        }
+        empty.free();
+
+        const source = Uint8Array.of(0x96, 0x41, 0x81);
+        const view = new BitArrayView(source.buffer);
+        const expected = "100101100100000110000001";
+        if (view.length !== expected.length || view.byte_length !== source.length) {
+            throw new Error("Wrong view dimensions");
+        }
+        for (let start = 0; start <= view.length; start++) {
+            if (start < view.length && view.get_bit(start) !== Number(expected[start])) {
+                throw new Error(`Wrong bit at ${start}`);
+            }
+            for (let stop = start; stop <= view.length; stop++) {
+                const bits = view.subarray(start, stop);
+                if (!(bits instanceof Uint8Array) || bits.join("") !== expected.slice(start, stop)) {
+                    throw new Error(`Wrong window [${start}, ${stop})`);
+                }
+            }
+        }
+        const snapshot = view.subarray(7, 10);
+        source[1] = 0x80;
+        if (view.get_bit(8) !== 1 || view.subarray(7, 10).join("") !== "010" ||
+            snapshot.join("") !== "001") {
+            throw new Error("View must alias the source but not previous results");
+        }
+        view.free();
+    }
+
+    export function checkViewRanges(empty) {
+        const BitArrayView = empty.constructor;
+        function expectError(read, errorType = RangeError) {
+            try {
+                read();
+            } catch (error) {
+                if (error instanceof errorType) return;
+                throw error;
+            }
+            throw new Error(`Expected ${errorType.name} from ${read}`);
+        }
+        expectError(() => empty.get_bit(0));
+        empty.free();
+
+        const max = 2 ** 20;
+        const source = new Uint8Array(max / 8 + 1);
+        expectError(() => new BitArrayView(source), TypeError);
+        if ("resizable" in ArrayBuffer.prototype) {
+            expectError(() => new BitArrayView(new ArrayBuffer(1, { maxByteLength: 2 })), TypeError);
+        }
+        const view = new BitArrayView(source.buffer);
+        for (const n of [-1, 0.5, NaN, Infinity, null, "0", 2 ** 32, 2 ** 33 + 1, 2 ** 53]) {
+            expectError(() => view.get_bit(n));
+            expectError(() => view.subarray(n, 2));
+            expectError(() => view.subarray(0, n));
+        }
+        expectError(() => view.get_bit(view.length));
+        expectError(() => view.subarray(2, 1));
+        expectError(() => view.subarray(view.length, view.length + 1));
+        expectError(() => view.subarray(1, max + 2));
+
+        source[0] = 0x40;
+        source[max / 8] = 0x80;
+        const bits = view.subarray(1, max + 1);
+        if (bits.length !== max || bits[0] !== 1 || bits[max - 1] !== 1) {
+            throw new Error("Wrong maximum-sized unaligned window");
+        }
+        structuredClone(source.buffer, { transfer: [source.buffer] });
+        expectError(() => new BitArrayView(source.buffer), TypeError);
+        expectError(() => view.get_bit(0));
+        expectError(() => view.subarray(0, 1));
+        view.free();
+    }
 "#)]
 extern "C" {
     #[wasm_bindgen(catch, js_name = checkExports)]
@@ -274,6 +351,12 @@ extern "C" {
 
     #[wasm_bindgen(catch, js_name = checkConstructorRanges)]
     fn check_constructor_ranges(bits: BitArray) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(catch, js_name = checkView)]
+    fn check_view(empty: BitArrayView) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(catch, js_name = checkViewRanges)]
+    fn check_view_ranges(empty: BitArrayView) -> Result<(), JsValue>;
 }
 
 #[wasm_bindgen_test]
@@ -284,4 +367,14 @@ fn javascript_can_use_the_exported_api() -> Result<(), JsValue> {
 #[wasm_bindgen_test]
 fn javascript_checks_constructor_ranges_before_narrowing() -> Result<(), JsValue> {
     check_constructor_ranges(BitArray::new_with_length(0))
+}
+
+#[wasm_bindgen_test]
+fn javascript_view_aliases_packed_bytes_and_copies_windows() -> Result<(), JsValue> {
+    check_view(BitArrayView::new(ArrayBuffer::new(0))?)
+}
+
+#[wasm_bindgen_test]
+fn javascript_view_rejects_invalid_indices_and_oversized_windows() -> Result<(), JsValue> {
+    check_view_ranges(BitArrayView::new(ArrayBuffer::new(0))?)
 }
