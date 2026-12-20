@@ -34,5 +34,11 @@ jobs:
             exit 1
           fi
         }
-        run_tests --firefox
+        if [[ "$RUNNER_OS" == "macOS" ]]; then
+          # wasm-bindgen uses the test timeout as a floor for WebDriver
+          # session creation. Cold Firefox launches can exceed 60s on macOS.
+          WASM_BINDGEN_TEST_TIMEOUT=240 run_tests --firefox
+        else
+          run_tests --firefox
+        fi
         run_tests --chrome --release
