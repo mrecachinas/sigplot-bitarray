@@ -84,6 +84,24 @@ fn offset_constructor_copies_instead_of_sharing_storage() {
 }
 
 #[wasm_bindgen_test]
+fn offset_constructors_snapshot_wasm_memory_before_growth() {
+    static MARKER: [u8; 1] = [0x96];
+    let memory = wasm_bindgen::memory().unchecked_into::<js_sys::WebAssembly::Memory>();
+    for copy in [
+        BitArray::new_with_offset_and_length,
+        BitArray::new_with_offset_and_exact_length,
+    ] {
+        let source = memory.buffer().unchecked_into::<ArrayBuffer>();
+        // Copy almost the entire linear memory so the destination cannot fit without growth.
+        let length = (source.byte_length() as usize - 1) * 8 - 1;
+        let arr = copy(source.clone(), 1, length);
+        assert_eq!(source.byte_length(), 0, "growth should detach the source");
+        let start = (MARKER.as_ptr() as usize - 1) * 8;
+        assert_eq!(arr.subarray(start, start + 8), [1, 0, 0, 1, 0, 1, 1, 0]);
+    }
+}
+
+#[wasm_bindgen_test]
 fn offset_constructor_clamps_to_available_bytes() {
     let source = Uint8Array::from(&[0, 0xff][..]);
     let tail = BitArray::new_with_offset_and_length(source.buffer(), 1, 24);

@@ -40,11 +40,15 @@ impl BitArray {
         offset: usize,
         length: usize,
     ) -> BitArray {
-        let end = offset.saturating_add(length.div_ceil(8));
-        let bytes = Uint8Array::new(&buf)
-            .subarray(offset as u32, end as u32)
-            .to_vec();
-        Self::from_bytes(bytes, length)
+        let end = offset.saturating_add(length.div_ceil(8)) as u32;
+        let memory = wasm_bindgen::memory().unchecked_into::<js_sys::WebAssembly::Memory>();
+        // Allocating the Vec can grow our own memory and detach its current buffer.
+        let bytes = if js_sys::Object::is(&buf, &memory.buffer()) {
+            Uint8Array::new(&buf.slice_with_end(offset as u32, end))
+        } else {
+            Uint8Array::new(&buf).subarray(offset as u32, end)
+        };
+        Self::from_bytes(bytes.to_vec(), length)
     }
 
     /// Creates a zero-filled BitArray with `length` bits, rounded down

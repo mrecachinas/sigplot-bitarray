@@ -40,6 +40,8 @@ Treat `length` (bits) and `byte_length` (storage bytes) as read-only. They remai
 
 Each `BitArray` owns a packed copy in WebAssembly memory. Call `bits.free()` when finished. The allocator can reuse that space, but the WebAssembly instance's linear memory does not shrink, so its size can stay at the high-water mark. Large requests still depend on available memory, especially `subarray`, which returns one byte per bit.
 
+If you pass this module's own `memory.buffer` to an offset constructor, it snapshots the requested bytes before allocating the copy. That allocation can detach the original buffer, so read `memory.buffer` again before reusing it.
+
 ### Plotting large buffers with `BitArrayView`
 
 `new BitArrayView(buffer)` reads directly from your packed `ArrayBuffer`. Unlike `BitArray`, the view is read-only and **shares the source**: edits through another typed array appear on the next read. Each returned `Uint8Array` is an independent snapshot, one byte per bit, most significant bit first.
