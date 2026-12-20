@@ -224,13 +224,64 @@ fn subarray_is_half_open_and_clamps_stop() {
         dest.free();
         bits.free();
     }
+
+    export function checkConstructorRanges(bits) {
+        const BitArray = bits.constructor;
+        bits.free();
+        const buf = Uint8Array.of(0, 0xff).buffer;
+        const constructors = {
+            whole: n => BitArray.new_with_length(n),
+            exact: n => BitArray.new_with_exact_length(n),
+            copyLength: n => BitArray.new_with_offset_and_length(buf, 0, n),
+            exactCopyLength: n => BitArray.new_with_offset_and_exact_length(buf, 0, n),
+            copyOffset: n => BitArray.new_with_offset_and_length(buf, n, 8),
+            exactCopyOffset: n => BitArray.new_with_offset_and_exact_length(buf, n, 8),
+        };
+        for (const n of [2 ** 33, 2 ** 32, 8_000_000_000, -1, 1.5, NaN, Infinity, -Infinity]) {
+            for (const [name, create] of Object.entries(constructors)) {
+                try {
+                    create(n).free();
+                } catch (error) {
+                    if (error instanceof RangeError) continue;
+                    throw error;
+                }
+                throw new Error(`${name} accepted ${n}`);
+            }
+        }
+
+        const max = 2 ** 32 - 1;
+        for (const copy of [BitArray.new_with_offset_and_length, BitArray.new_with_offset_and_exact_length]) {
+            const tail = copy(buf, 1, max);
+            const empty = copy(buf, max, 8);
+            if (tail.length !== 8 || tail.get_bit(0) !== 1 || empty.length !== 0) {
+                throw new Error("Valid maximum length or offset did not clamp to the source");
+            }
+            tail.free();
+            empty.free();
+        }
+        const whole = BitArray.new_with_length(9);
+        const exact = BitArray.new_with_exact_length(9);
+        if (whole.length !== 8 || exact.length !== 9) {
+            throw new Error("Unexpected JavaScript constructor rounding");
+        }
+        whole.free();
+        exact.free();
+    }
 "#)]
 extern "C" {
     #[wasm_bindgen(catch, js_name = checkExports)]
     fn check_exports(bits: BitArray) -> Result<(), JsValue>;
+
+    #[wasm_bindgen(catch, js_name = checkConstructorRanges)]
+    fn check_constructor_ranges(bits: BitArray) -> Result<(), JsValue>;
 }
 
 #[wasm_bindgen_test]
 fn javascript_can_use_the_exported_api() -> Result<(), JsValue> {
     check_exports(BitArray::new_with_length(0))
+}
+
+#[wasm_bindgen_test]
+fn javascript_checks_constructor_ranges_before_narrowing() -> Result<(), JsValue> {
+    check_constructor_ranges(BitArray::new_with_length(0))
 }

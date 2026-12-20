@@ -26,13 +26,19 @@ Lengths are in **bits** and offsets are in **bytes**. The original constructors 
 | Zeroes | `new_with_length(length)` | `new_with_exact_length(length)` |
 | Copy of an `ArrayBuffer` | `new_with_offset_and_length(buffer, offset, length)` | `new_with_offset_and_exact_length(buffer, offset, length)` |
 
-Copies stop at the end of the source. An offset at or past the end gives an empty array. Within each byte, the most significant bit comes first.
+All four JavaScript constructors require integer bit lengths and byte offsets from **0 through 4,294,967,295** (the wasm32 limit). Invalid values throw `RangeError` before rounding or copying. For example, a 1 GiB packed buffer contains 8,589,934,592 bits, so process it in smaller ranges rather than requesting all its bits at once.
+
+Copies stop at the end of the source. An offset within the supported range but at or past the end gives an empty array. Within each byte, the most significant bit comes first.
 
 - `get_bit` returns zero outside the array. `set_bit` ignores out-of-range writes.
 - `set` writes one bit per `Uint8Array` element starting at bit zero. Zero clears a bit; any nonzero byte sets it. Short writes preserve the remaining bits and excess input is ignored.
 - `subarray(start, stop)` returns one byte per bit, excluding `stop` and clamping it to the array length. Empty or reversed ranges return an empty `Uint8Array`.
 
 Treat `length` (bits) and `byte_length` (storage bytes) as read-only. They remain writable for compatibility, but assignments cannot resize the array or expose padding. Lowering `length` limits `subarray` until `set` restores both fields.
+
+### Memory use
+
+Each `BitArray` owns a packed copy in WebAssembly memory. Call `bits.free()` when finished. The allocator can reuse that space, but the WebAssembly instance's linear memory does not shrink, so its size can stay at the high-water mark. Large requests still depend on available memory, especially `subarray`, which returns one byte per bit.
 
 ## 🚴 Usage
 

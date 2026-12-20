@@ -1,4 +1,4 @@
-use js_sys::{ArrayBuffer, Uint8Array};
+use js_sys::{ArrayBuffer, RangeError, Uint8Array};
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen]
@@ -24,10 +24,7 @@ impl BitArray {
             byte_length,
         }
     }
-}
 
-#[wasm_bindgen]
-impl BitArray {
     /// Copies whole bytes from an `ArrayBuffer`, starting at a byte offset.
     ///
     /// `length` is in bits, rounded down to a multiple of eight. The copy
@@ -59,6 +56,62 @@ impl BitArray {
     /// Creates a zero-filled BitArray with exactly `length` bits.
     pub fn new_with_exact_length(length: usize) -> BitArray {
         Self::from_bytes(vec![0; length.div_ceil(8)], length)
+    }
+}
+
+// A wasm32 usize parameter would wrap the JS number before we could check it.
+fn checked_size(value: f64, name: &str) -> Result<usize, RangeError> {
+    if !(0.0..=f64::from(u32::MAX)).contains(&value) || value.trunc() != value {
+        return Err(RangeError::new(&format!(
+            "{name} must be an integer between 0 and 4294967295"
+        )));
+    }
+    Ok(value as usize)
+}
+
+#[wasm_bindgen]
+impl BitArray {
+    /// Copies whole bytes starting at byte `offset`, rounding `length` in
+    /// bits down to a multiple of eight and stopping at the end of `buf`.
+    #[wasm_bindgen(js_name = new_with_offset_and_length)]
+    pub fn js_new_with_offset_and_length(
+        buf: ArrayBuffer,
+        offset: f64,
+        length: f64,
+    ) -> Result<BitArray, RangeError> {
+        Ok(Self::new_with_offset_and_length(
+            buf,
+            checked_size(offset, "offset")?,
+            checked_size(length, "length")?,
+        ))
+    }
+
+    /// Copies up to `length` bits from byte `offset`, including a partial
+    /// final byte and stopping at the end of `buf`.
+    #[wasm_bindgen(js_name = new_with_offset_and_exact_length)]
+    pub fn js_new_with_offset_and_exact_length(
+        buf: ArrayBuffer,
+        offset: f64,
+        length: f64,
+    ) -> Result<BitArray, RangeError> {
+        Ok(Self::new_with_offset_and_exact_length(
+            buf,
+            checked_size(offset, "offset")?,
+            checked_size(length, "length")?,
+        ))
+    }
+
+    /// Creates a zero-filled BitArray with `length` bits, rounded down
+    /// to a multiple of eight.
+    #[wasm_bindgen(js_name = new_with_length)]
+    pub fn js_new_with_length(length: f64) -> Result<BitArray, RangeError> {
+        Ok(Self::new_with_length(checked_size(length, "length")?))
+    }
+
+    /// Creates a zero-filled BitArray with exactly `length` bits.
+    #[wasm_bindgen(js_name = new_with_exact_length)]
+    pub fn js_new_with_exact_length(length: f64) -> Result<BitArray, RangeError> {
+        Ok(Self::new_with_exact_length(checked_size(length, "length")?))
     }
 
     /// Returns the bit at `idx`, or zero outside the array.
