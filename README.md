@@ -28,7 +28,7 @@ Lengths are in **bits** and offsets are in **bytes**. The original constructors 
 | Zeroes | `new_with_length(length)` | `new_with_exact_length(length)` |
 | Copy of an `ArrayBuffer` | `new_with_offset_and_length(buffer, offset, length)` | `new_with_offset_and_exact_length(buffer, offset, length)` |
 
-All four `BitArray` JavaScript constructors require integer bit lengths and byte offsets from **0 through 4,294,967,295** (the wasm32 limit). Invalid values throw `RangeError` before rounding or copying. For larger datasets, use `BitArrayView` below. Copying from anything other than an attached `ArrayBuffer`, including a typed array, throws `TypeError`; pass `typedArray.buffer` instead.
+All four `BitArray` JavaScript constructors require integer bit lengths and byte offsets from **0 through 4,294,967,295** (the wasm32 limit). Invalid values throw `RangeError` before rounding or copying. For larger datasets, use `BitArrayView` below. Copying from anything other than an attached `ArrayBuffer`, including a typed array, throws `TypeError`. For a typed array, pass its `buffer` and add its `byteOffset` to `offset`.
 
 Copies stop at the end of the source. An offset within the supported range but at or past the end gives an empty array. Within each byte, the most significant bit comes first.
 
@@ -65,6 +65,14 @@ view.free(); // releases the view, not the caller's buffer or samples
 Only the packed bytes covering the window enter WebAssembly (at most 128 KiB plus one byte), and the unpacked output is at most 1 MiB. For wider ranges, process successive windows and discard each result instead of collecting them all.
 
 Each `get_bit` call on a view crosses between JavaScript and WebAssembly several times, making it roughly ten times slower than reading a typed array directly. To loop over bits, fetch a window with `subarray` and loop over the result.
+
+## Upgrading from 0.1.0
+
+- `length` and `byte_length` are read-only. Assigning to them throws in strict mode, which includes ES modules.
+- The constructors throw `RangeError` for negative, fractional or oversized numbers, which used to wrap or round silently. They throw `TypeError` for typed arrays, which used to be accepted.
+- Bits are stored in WebAssembly memory instead of a JavaScript buffer, so call `free()` on arrays you no longer need.
+- `get_bit` and `set_bit` treat negative, fractional and oversized indices as outside the array instead of wrapping them onto real bits.
+- `set` no longer writes to the array you pass in, and accepts plain arrays.
 
 ## 🚴 Usage
 
