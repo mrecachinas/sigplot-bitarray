@@ -1,7 +1,7 @@
-// Opt in locally after building the web target. Only touch a few source pages.
+// Run after building the web target. Reserves large buffers but touches few pages.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { BitArrayView, initSync } from "../pkg/web/sigplot_bitarray.js";
+import { BitArray, BitArrayView, initSync } from "../pkg/web/sigplot_bitarray.js";
 
 const module = readFileSync(new URL("../pkg/web/sigplot_bitarray_bg.wasm", import.meta.url));
 const { memory } = initSync({ module });
@@ -34,3 +34,14 @@ view.free();
 const afterMaxReads = memory.buffer.byteLength;
 console.log("WASM bytes:", { initial, afterConstruction, afterSmallReads, afterMaxReads });
 assert.ok(afterMaxReads - initial <= 4 * 2 ** 20, "WASM grew by more than 4 MiB");
+
+// Nearly exhaust WASM memory, leaving 16 MiB. Failed allocations must throw
+// RangeError and leave the array usable; a trap would keep it borrowed forever.
+const bits = BitArray.new_with_exact_length(2 ** 28);
+memory.grow(2 ** 16 - 2 ** 8 - memory.buffer.byteLength / 2 ** 16);
+assert.throws(() => bits.subarray(0, bits.length), RangeError);
+assert.throws(() => BitArray.new_with_exact_length(2 ** 32 - 1), RangeError);
+assert.throws(() => BitArray.new_with_offset_and_length(source.buffer, 0, 2 ** 32 - 1), RangeError);
+bits.set_bit(bits.length - 1, 1);
+assert.deepEqual(bits.subarray(bits.length - 2, bits.length), Uint8Array.of(0, 1));
+bits.free();

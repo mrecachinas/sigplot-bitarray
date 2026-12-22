@@ -1,10 +1,12 @@
 # `sigplot-bitarray`
 
-SigPlot's `bluefile.js` BitArray implemented in Rust and compiled to WebAssembly with [wasm-pack](https://github.com/rustwasm/wasm-pack).
+A bit array for [SigPlot](https://github.com/spectriclabs/sigplot), based on the `BitArray` in its `bluefile.js` and written in Rust. It is compiled to WebAssembly with [wasm-pack](https://github.com/wasm-bindgen/wasm-pack).
 
 ![Rust](https://github.com/mrecachinas/sigplot-bitarray/workflows/Rust/badge.svg)
 
 ## JavaScript API
+
+This is not a drop-in replacement for the JavaScript `BitArray`. Create arrays with the named constructors below rather than `new BitArray(...)`, use `get_bit` and `set_bit` rather than `arr[i]`, `getBit` and `setBit`, and always pass both arguments to `subarray`. A `BitArray` also copies its source buffer instead of sharing it.
 
 ```js
 import { BitArray } from "sigplot-bitarray";
@@ -26,19 +28,18 @@ Lengths are in **bits** and offsets are in **bytes**. The original constructors 
 | Zeroes | `new_with_length(length)` | `new_with_exact_length(length)` |
 | Copy of an `ArrayBuffer` | `new_with_offset_and_length(buffer, offset, length)` | `new_with_offset_and_exact_length(buffer, offset, length)` |
 
-All four `BitArray` JavaScript constructors require integer bit lengths and byte offsets from **0 through 4,294,967,295** (the wasm32 limit). Invalid values throw `RangeError` before rounding or copying. For larger datasets, use `BitArrayView` below.
+All four `BitArray` JavaScript constructors require integer bit lengths and byte offsets from **0 through 4,294,967,295** (the wasm32 limit). Invalid values throw `RangeError` before rounding or copying. For larger datasets, use `BitArrayView` below. Copying from anything other than an attached `ArrayBuffer`, including a typed array, throws `TypeError`; pass `typedArray.buffer` instead.
 
 Copies stop at the end of the source. An offset within the supported range but at or past the end gives an empty array. Within each byte, the most significant bit comes first.
 
-- `get_bit` returns zero outside the array. `set_bit` ignores out-of-range writes.
-- `set` writes one bit per `Uint8Array` element starting at bit zero. Zero clears a bit; any nonzero byte sets it. Short writes preserve the remaining bits and excess input is ignored.
-- `subarray(start, stop)` returns one byte per bit, excluding `stop` and clamping it to the array length. Empty or reversed ranges return an empty `Uint8Array`.
-
-Treat `length` (bits) and `byte_length` (storage bytes) as read-only. They remain writable for compatibility, but assignments cannot resize the array or expose padding. Lowering `length` limits `subarray` until `set` restores both fields.
+- `get_bit` returns zero and `set_bit` does nothing when the index is not an integer inside the array. `set_bit` clears the bit for zero and sets it for any other number.
+- `set` writes one bit per element of a `Uint8Array` or plain array, starting at bit zero. Elements are converted to bytes first, then zero clears a bit and any other byte sets it. Short writes preserve the remaining bits and excess input is ignored.
+- `subarray(start, stop)` returns one byte per bit, excluding `stop`. Both ends are truncated to integers and clamped to the array. Empty or reversed ranges return an empty `Uint8Array`.
+- `length` (bits) and `byte_length` (storage bytes) are read-only.
 
 ### Memory use
 
-Each `BitArray` owns a packed copy in WebAssembly memory. Call `bits.free()` when finished. The allocator can reuse that space, but the WebAssembly instance's linear memory does not shrink, so its size can stay at the high-water mark. Large requests still depend on available memory, especially `subarray`, which returns one byte per bit.
+Each `BitArray` owns a packed copy in WebAssembly memory. Call `bits.free()` when finished. The allocator can reuse that space, but the WebAssembly instance's linear memory does not shrink, so its size can stay at the high-water mark. Large requests still depend on available memory, especially `subarray`, which returns one byte per bit. A request that does not fit throws `RangeError` and leaves existing arrays usable.
 
 If you pass this module's own `memory.buffer` to an offset constructor, it snapshots the requested bytes before allocating the copy. That allocation can detach the original buffer, so read `memory.buffer` again before reusing it.
 
@@ -57,7 +58,7 @@ const last = view.get_bit(view.length - 1);
 view.free(); // releases the view, not the caller's buffer or samples
 ```
 
-- Use a fixed-length `ArrayBuffer` of at most **4,294,967,295 bytes**, subject to runtime limits. Do not transfer or detach it while in use. Typed arrays, resizable buffers and detached inputs throw `TypeError`.
+- Use a fixed-length `ArrayBuffer` of at most **4,294,967,295 bytes**, subject to runtime limits. Do not transfer or detach it while in use. Typed arrays, resizable buffers, detached inputs and this module's own `memory.buffer` throw `TypeError`.
 - `length` (bits) and `byte_length` (bytes) are read-only. Use JavaScript `number` indices, not `BigInt` or 32-bit bitwise arithmetic. `get_bit(i)` requires `0 <= i < length`; `subarray(start, stop)` requires `0 <= start <= stop <= length` and excludes `stop`.
 - Read at most **1,048,576 bits per window**. Non-integer indices, invalid ranges, oversized buffers and oversized windows throw `RangeError` rather than wrapping or clamping.
 
@@ -88,11 +89,11 @@ wasm-pack test --headless --chrome
 wasm-pack test --headless --firefox
 ```
 
-To check large indices and WebAssembly memory growth locally, run the optional Node test. It allocates a 1 GiB `ArrayBuffer` but writes only three bytes. It is not part of the browser suite.
+The Node test covers large indices, WebAssembly memory growth and allocation failure. It reserves a 1 GiB `ArrayBuffer` and most of the 4 GiB WebAssembly address space, but touches little of either.
 
 ```sh
 wasm-pack build --target web --out-dir pkg/web
-node tests/large-view.mjs
+node tests/large-buffers.mjs
 ```
 
 ### 🎁 Publish to NPM with `wasm-pack publish`
@@ -100,10 +101,3 @@ node tests/large-view.mjs
 ```
 wasm-pack publish
 ```
-
-## 🔋 Batteries Included
-
-* [`wasm-bindgen`](https://github.com/rustwasm/wasm-bindgen) for communicating
-  between WebAssembly and JavaScript.
-* [`console_error_panic_hook`](https://github.com/rustwasm/console_error_panic_hook)
-  for logging panic messages to the developer console.
