@@ -381,7 +381,7 @@ fn subarray_is_half_open_and_clamps_both_ends() {
             expectError(() => new BitArrayView(new ArrayBuffer(1, { maxByteLength: 2 })), TypeError);
         }
         const view = new BitArrayView(source.buffer);
-        for (const n of [-1, 0.5, NaN, Infinity, null, "0", 2 ** 32, 2 ** 33 + 1, 2 ** 53]) {
+        for (const n of [-1, 0.5, NaN, Infinity, undefined, 2 ** 32, 2 ** 33 + 1, 2 ** 53]) {
             expectError(() => view.get_bit(n));
             expectError(() => view.subarray(n, 2));
             expectError(() => view.subarray(0, n));

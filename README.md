@@ -64,6 +64,8 @@ view.free(); // releases the view, not the caller's buffer or samples
 
 Only the packed bytes covering the window enter WebAssembly (at most 128 KiB plus one byte), and the unpacked output is at most 1 MiB. For wider ranges, process successive windows and discard each result instead of collecting them all.
 
+Each `get_bit` call on a view crosses between JavaScript and WebAssembly several times, making it roughly ten times slower than reading a typed array directly. To loop over bits, fetch a window with `subarray` and loop over the result.
+
 ## 🚴 Usage
 
 ### 🐑 Use `git` to Clone this Repository
@@ -94,6 +96,15 @@ The Node test covers large indices, WebAssembly memory growth and allocation fai
 ```sh
 wasm-pack build --target web --out-dir pkg/web
 node tests/large-buffers.mjs
+```
+
+### ⏱️ Benchmark
+
+Compares both classes with plain JavaScript in Node. Pass another package directory to measure a different build.
+
+```sh
+wasm-pack build --target web --out-dir pkg/web
+node benches/js-api.mjs
 ```
 
 ### 🎁 Publish to NPM with `wasm-pack publish`

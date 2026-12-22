@@ -1,5 +1,5 @@
 use js_sys::{
-    ArrayBuffer, Number, Object, RangeError, Reflect, TypeError, Uint8Array, WebAssembly::Memory,
+    ArrayBuffer, Object, RangeError, Reflect, TypeError, Uint8Array, WebAssembly::Memory,
 };
 use wasm_bindgen::prelude::*;
 
@@ -181,11 +181,25 @@ impl BitArray {
     }
 }
 
+// Spreads a byte into eight 0/1 bytes, most significant bit first. The
+// multiplication puts bit 7 - n at the top of byte n; the shift and mask
+// isolate it.
+fn spread(byte: u8) -> [u8; 8] {
+    let copies = u64::from(byte).wrapping_mul(0x8040_2010_0804_0201);
+    ((copies >> 7) & 0x0101_0101_0101_0101).to_le_bytes()
+}
+
 fn unpack(bytes: &[u8], start: usize, stop: usize) -> Result<Vec<u8>, RangeError> {
-    let mut bits = zeroed(stop - start)?;
-    for (bit, idx) in bits.iter_mut().zip(start..stop) {
-        *bit = (bytes[idx / 8] >> (7 - idx % 8)) & 1;
+    // Unpack every byte the range touches, then trim the bits outside it.
+    // Fixed-size writes keep this several times faster than going bit by bit.
+    let bytes = &bytes[start / 8..stop.div_ceil(8)];
+    let mut bits = zeroed(bytes.len().saturating_mul(8))?;
+    for (out, &byte) in bits.as_chunks_mut().0.iter_mut().zip(bytes) {
+        *out = spread(byte);
     }
+    let first = start % 8;
+    bits.truncate(first + (stop - start));
+    bits.drain(..first);
     Ok(bits)
 }
 
@@ -199,16 +213,8 @@ pub struct BitArrayView {
 }
 
 impl BitArrayView {
-    fn checked_index(&self, value: Number, name: &str) -> Result<u64, RangeError> {
-        // Even the largest supported buffer has fewer than 2^35 bits, so
-        // every integer in this range is exactly representable in JS.
-        match value.as_f64() {
-            Some(n) if (0.0..=self.length()).contains(&n) && n.trunc() == n => Ok(n as u64),
-            _ => Err(RangeError::new(&format!(
-                "{name} must be an integer between 0 and {}",
-                self.bit_len
-            ))),
-        }
+    fn checked_index(&self, value: f64, name: &str) -> Result<u64, RangeError> {
+        checked_integer(value, self.bit_len, name)
     }
 
     fn check_buffer(&self) -> Result<(), RangeError> {
@@ -255,7 +261,7 @@ impl BitArrayView {
     }
 
     /// Reads one bit, throwing RangeError for an invalid index.
-    pub fn get_bit(&self, idx: Number) -> Result<u8, RangeError> {
+    pub fn get_bit(&self, idx: f64) -> Result<u8, RangeError> {
         let idx = self.checked_index(idx, "idx")?;
         if idx == self.bit_len {
             return Err(RangeError::new("idx must be less than length"));
@@ -265,7 +271,7 @@ impl BitArrayView {
     }
 
     /// Copies [start, stop) into a Uint8Array, at most 1,048,576 bits per call.
-    pub fn subarray(&self, start: Number, stop: Number) -> Result<Vec<u8>, RangeError> {
+    pub fn subarray(&self, start: f64, stop: f64) -> Result<Vec<u8>, RangeError> {
         let start = self.checked_index(start, "start")?;
         let stop = self.checked_index(stop, "stop")?;
         if start > stop {

@@ -18,5 +18,5 @@ js-sys = "0.3.86"
 wasm-bindgen-test = "0.3"
 
 [profile.release]
-# Tell `rustc` to optimize for small code size.
-opt-level = "s"
+# Faster than "s", and smaller once wasm-pack has run wasm-opt.
+opt-level = 3
