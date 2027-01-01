@@ -35,7 +35,7 @@ jobs:
       with:
         key: wasm-pack-${{ env.WASM_PACK_VERSION }}
         cache-directories: ${{ env.WASM_PACK_CACHE }}
-        save-if: ${{ github.ref == 'refs/heads/master' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'mrecachinas-ci-build-caching') }}
+        save-if: ${{ github.ref == 'refs/heads/master' }}
     - name: Check cached wasm-pack
       id: wasm-pack
       shell: bash
