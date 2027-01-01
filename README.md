@@ -101,6 +101,8 @@ wasm-pack test --headless --firefox
 
 Pull requests run release-mode Firefox and Chrome tests and the Node large-buffer test on Linux. Pushes to `master` that touch Rust code, tests, or the workflow, pushes of `v*` release tags, and manual runs also test Firefox in debug mode and Chrome in release mode on Windows and macOS.
 
+CI restores Cargo build artifacts and wasm-pack downloads from a cache scoped to the runner OS and architecture. Only runs on `master` save caches.
+
 The Node test covers large indices, WebAssembly memory growth and allocation failure. It reserves a 1 GiB `ArrayBuffer` and most of the 4 GiB WebAssembly address space, but touches little of either.
 
 ```sh
