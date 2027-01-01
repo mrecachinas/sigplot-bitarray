@@ -3,6 +3,7 @@ name: Rust
 on:
   push:
     branches: [ master ]
+    tags: [ 'v*' ]
     paths:
       - Cargo.lock
       - Cargo.toml
@@ -10,6 +11,11 @@ on:
       - tests/**
       - .github/workflows/rust.yml
   pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   test:
@@ -17,7 +23,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macOS-latest]
+        os: ${{ fromJSON(github.event_name == 'pull_request' && '["ubuntu-latest"]' || '["ubuntu-latest", "windows-latest", "macOS-latest"]') }}
 
     steps:
     - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
@@ -30,6 +36,8 @@ jobs:
       run: cargo fetch --locked
     - name: Run browser tests
       shell: bash
+      env:
+        CI_EVENT: ${{ github.event_name }}
       run: |
         run_tests() {
           wasm-pack test --headless "$@" --test web 2>&1 | tee browser-tests.log
@@ -38,7 +46,10 @@ jobs:
             exit 1
           fi
         }
-        if [[ "$RUNNER_OS" == "macOS" ]]; then
+        if [[ "$CI_EVENT" == "pull_request" ]]; then
+          # Reuse the release build for Chrome and the large buffer test.
+          run_tests --firefox --release
+        elif [[ "$RUNNER_OS" == "macOS" ]]; then
           # wasm-bindgen uses the test timeout as a floor for WebDriver
           # session creation. Cold Firefox launches can exceed 60s on macOS.
           WASM_BINDGEN_TEST_TIMEOUT=240 run_tests --firefox
